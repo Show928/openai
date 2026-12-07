@@ -10558,8 +10558,8 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
   }
   function createClientToRootMapper(matrix){
     if(!matrix)return null;
-    const values={a:Number(matrix.a),b:Number(matrix.b),c:Number(matrix.c),d:Number(matrix.d),e:Number(matrix.e),f:Number(matrix.f)};
-    if(!Object.values(values).every(Number.isFinite))return null;
+    const values={a:matrix.a,b:matrix.b,c:matrix.c,d:matrix.d,e:matrix.e,f:matrix.f};
+    if(!Object.values(values).every(value=>typeof value==='number'&&Number.isFinite(value)))return null;
     const determinant=values.a*values.d-values.b*values.c;
     if(!Number.isFinite(determinant)||Math.abs(determinant)<1e-10)return null;
     let inverseMatrix;try{inverseMatrix=inverse(values);}catch(_){return null;}
@@ -10601,6 +10601,7 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
   function runStylusCoordinateHardeningSelfTest(){
     const pointer=runPointerSampleSequenceSelfTest(),mapper=runPointerCoordinateMapperSelfTest();
     const rotated=normalizePenPreviewAffine({a:0,b:1,c:-1,d:0,e:12,f:4},.75);
+    const workerSource=penPreviewWorkerSource();
     const checks={
       coalescedTerminalSamples:pointer.ok,
       stableRootCoordinateMapping:mapper.ok,
@@ -10610,7 +10611,9 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
       invalidPreviewRejected:normalizePenPreviewAffine({a:1,b:0,c:0,d:1,e:NaN,f:0},1)===null,
       stylusUsesSvgPreview:shouldUseSvgStylusPreview('pen'),
       mouseKeepsWorkerPreview:!shouldUseSvgStylusPreview('mouse'),
-      touchKeepsWorkerPreview:!shouldUseSvgStylusPreview('touch')
+      touchKeepsWorkerPreview:!shouldUseSvgStylusPreview('touch'),
+      workerUsesNormalizedAffine:workerSource.includes('normalizePenPreviewAffine(data.matrix,data.dpr)'),
+      workerPreservesZeroAffineTerms:workerSource.includes('ctx.setTransform(dpr*m.a,dpr*m.b,dpr*m.c,dpr*m.d,dpr*m.e,dpr*m.f)')&&!workerSource.includes('m.a||1')
     };
     return {ok:Object.values(checks).every(Boolean),checks,pointer,mapper};
   }
@@ -13272,9 +13275,8 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
     return sample;
   }
   function beginFreehand(event,point,kind){
-    const mapper=createRootPointerMapper(),mappedStart=mapper?.(event?.clientX,event?.clientY);
-    const startPoint=mappedStart||(point&&Number.isFinite(point.x)&&Number.isFinite(point.y)?point:null);
-    if(!startPoint){penPreviewMetrics.coordinateMapperFailures++;toast('描画座標を取得できませんでした。キャンバス表示を確認してください');return false;}
+    const mapper=createRootPointerMapper(),startPoint=mapper?.(event?.clientX,event?.clientY);
+    if(!mapper||!startPoint){penPreviewMetrics.coordinateMapperFailures++;toast('描画座標を取得できませんでした。キャンバス表示を確認してください');return false;}
     cancelFreehandPreview();beginHistory();freehandDraft={kind,points:[freehandSample(event,startPoint)],style:{...penStyle},inputPointerType:String(event?.pointerType||'mouse').toLowerCase()};
     if(shouldUseSvgStylusPreview(freehandDraft.inputPointerType))penPreviewMetrics.stylusSvgPreviewStrokes++;
     window.SVGStudioFramePriority?.recordInputSamples(1);
@@ -13307,11 +13309,11 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
       const coalesced=typeof event?.getCoalescedEvents==='function'?event.getCoalescedEvents():[];
       if(coalesced&&typeof coalesced[Symbol.iterator]==='function'){
         for(const sample of coalesced){
-          if(Number.isFinite(Number(sample?.clientX))&&Number.isFinite(Number(sample?.clientY)))samples.push(sample);
+          if(typeof sample?.clientX==='number'&&Number.isFinite(sample.clientX)&&typeof sample?.clientY==='number'&&Number.isFinite(sample.clientY))samples.push(sample);
         }
       }
     }catch(_){}
-    const terminalValid=Number.isFinite(Number(event?.clientX))&&Number.isFinite(Number(event?.clientY));
+    const terminalValid=typeof event?.clientX==='number'&&Number.isFinite(event.clientX)&&typeof event?.clientY==='number'&&Number.isFinite(event.clientY);
     if(terminalValid&&!pointerSamplesEquivalent(samples.at(-1),event))samples.push(event);
     return samples;
   }
