@@ -56,6 +56,7 @@ Keep the three filters: all / recent / favorites, with their accessible tab sema
 <!-- v294.1: share and directly test the renderer-route selector used by live preview. -->
 <!-- v294.2: exercise coordinate mapping through zoom, rotation, shear, reflection, and frozen matrix snapshots. -->
 <!-- v294.3: audit that preview rendering, worker input queuing, and preview metrics share one renderer route. -->
+<!-- v294.4: test preview DPR clamping, invalid-DPR fallback, and reflected affine acceptance. -->
 <meta name="svgstudio-build" content="v294"/>
 <!-- v53: Crash recovery checkpoints, storage-failure handling, and bounded edit-history memory. -->
 <!-- v108: harden IndexedDB connection lifecycle, isolate recovery fallbacks per project, and guard concurrent document saves. -->
@@ -10658,12 +10659,20 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
   function runStylusCoordinateHardeningSelfTest(){
     const pointer=runPointerSampleSequenceSelfTest(),mapper=runPointerCoordinateMapperSelfTest();
     const rotated=normalizePenPreviewAffine({a:0,b:1,c:-1,d:0,e:12,f:4},.75);
+    const lowDpr=normalizePenPreviewAffine({a:1,b:0,c:0,d:1,e:0,f:0},.1);
+    const highDpr=normalizePenPreviewAffine({a:1,b:0,c:0,d:1,e:0,f:0},4);
+    const invalidDpr=normalizePenPreviewAffine({a:1,b:0,c:0,d:1,e:0,f:0},NaN);
+    const reflectedPreview=normalizePenPreviewAffine({a:-1,b:0,c:0,d:1,e:0,f:0},1);
     const workerSource=penPreviewWorkerSource();
     const checks={
       coalescedTerminalSamples:pointer.ok,
       stableRootCoordinateMapping:mapper.ok,
       zeroAffineTermsPreserved:Boolean(rotated&&rotated.matrix.a===0&&rotated.matrix.d===0&&rotated.matrix.b===1&&rotated.matrix.c===-1),
       fractionalDprPreserved:Boolean(rotated&&rotated.dpr===.75),
+      dprMinimumClamped:Boolean(lowDpr&&lowDpr.dpr===.65),
+      dprMaximumClamped:Boolean(highDpr&&highDpr.dpr===3),
+      invalidDprDefaultsToOne:Boolean(invalidDpr&&invalidDpr.dpr===1),
+      reflectedPreviewAccepted:Boolean(reflectedPreview&&reflectedPreview.matrix.a===-1),
       singularPreviewRejected:normalizePenPreviewAffine({a:1,b:0,c:0,d:0,e:0,f:0},1)===null,
       invalidPreviewRejected:normalizePenPreviewAffine({a:1,b:0,c:0,d:1,e:NaN,f:0},1)===null,
       stylusUsesSvgPreview:selectFreehandPreviewRenderer('pen')==='svg',
