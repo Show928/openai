@@ -85,7 +85,9 @@ v294 を開き、開発者コンソールで次を実行する。
 
 以下をすべて満たした場合に実機検証合格とする。
 
-- 3つの自己診断がすべて `ok: true`
+- 4つの自己診断がすべて `ok: true`（`previewCommitParity` を含む）
+- `previewCommitParity` の6ケースで `previewFallbackMatch: true`。Worker比較が `all-cases` の場合は全件 `workerPreviewMatch: true`
+- Worker比較が `partial` の場合は診断失敗として扱う。`fallback-only` の場合はWorker比較未実施と記録する
 - スタイラス描画中のプレビューがペン先に追従する
 - ペンを離した後に確定パスの位置が変化しない
 - ズームや画面向きを変えてもずれが再発しない
