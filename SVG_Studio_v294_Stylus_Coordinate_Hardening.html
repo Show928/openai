@@ -53,6 +53,7 @@ Keep the three filters: all / recent / favorites, with their accessible tab sema
 <!-- v292: preserve modern brush pressure, speed, taper and tilt rendering when precision erasing splits vector strokes. -->
 <!-- v293: keep the dispatched stylus PointerEvent as the terminal sample after coalesced input; unify pen and eraser sampling and add regression checks. -->
 <!-- v294: freeze one root CTM per pointer batch, validate affine transforms, and use SVG-space live preview for physical stylus input. -->
+<!-- v294.1: share and directly test the renderer-route selector used by live preview. -->
 <meta name="svgstudio-build" content="v294"/>
 <!-- v53: Crash recovery checkpoints, storage-failure handling, and bounded edit-history memory. -->
 <!-- v108: harden IndexedDB connection lifecycle, isolate recovery fallbacks per project, and guard concurrent document saves. -->
@@ -10598,6 +10599,7 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
     return {matrix:normalized,dpr};
   }
   function shouldUseSvgStylusPreview(pointerType){return String(pointerType||'').toLowerCase()==='pen';}
+  function selectFreehandPreviewRenderer(pointerType){return shouldUseSvgStylusPreview(pointerType)?'svg':'worker';}
   function runStylusCoordinateHardeningSelfTest(){
     const pointer=runPointerSampleSequenceSelfTest(),mapper=runPointerCoordinateMapperSelfTest();
     const rotated=normalizePenPreviewAffine({a:0,b:1,c:-1,d:0,e:12,f:4},.75);
@@ -10609,9 +10611,10 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
       fractionalDprPreserved:Boolean(rotated&&rotated.dpr===.75),
       singularPreviewRejected:normalizePenPreviewAffine({a:1,b:0,c:0,d:0,e:0,f:0},1)===null,
       invalidPreviewRejected:normalizePenPreviewAffine({a:1,b:0,c:0,d:1,e:NaN,f:0},1)===null,
-      stylusUsesSvgPreview:shouldUseSvgStylusPreview('pen'),
-      mouseKeepsWorkerPreview:!shouldUseSvgStylusPreview('mouse'),
-      touchKeepsWorkerPreview:!shouldUseSvgStylusPreview('touch'),
+      stylusUsesSvgPreview:selectFreehandPreviewRenderer('pen')==='svg',
+      stylusPreviewRouteCaseInsensitive:selectFreehandPreviewRenderer('PEN')==='svg',
+      mouseKeepsWorkerPreview:selectFreehandPreviewRenderer('mouse')==='worker',
+      touchKeepsWorkerPreview:selectFreehandPreviewRenderer('touch')==='worker',
       workerUsesNormalizedAffine:workerSource.includes('normalizePenPreviewAffine(data.matrix,data.dpr)'),
       workerPreservesZeroAffineTerms:workerSource.includes('ctx.setTransform(dpr*m.a,dpr*m.b,dpr*m.c,dpr*m.d,dpr*m.e,dpr*m.f)')&&!workerSource.includes('m.a||1')
     };
@@ -14146,7 +14149,7 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
     if(!overlay)return;
     if(freehandDraft){
       renderSymmetryGuides();
-      const stylusSvgPreview=shouldUseSvgStylusPreview(freehandDraft.inputPointerType);
+      const stylusSvgPreview=selectFreehandPreviewRenderer(freehandDraft.inputPointerType)==='svg';
       if(stylusSvgPreview)penPreviewMetrics.stylusSvgPreviewFrames++;
       const workerPreview=stylusSvgPreview?false:dispatchPenPreviewFrame();
       if(!workerPreview){
