@@ -57,6 +57,7 @@ Keep the three filters: all / recent / favorites, with their accessible tab sema
 <!-- v294.2: exercise coordinate mapping through zoom, rotation, shear, reflection, and frozen matrix snapshots. -->
 <!-- v294.3: audit that preview rendering, worker input queuing, and preview metrics share one renderer route. -->
 <!-- v294.4: test preview DPR clamping, invalid-DPR fallback, and reflected affine acceptance. -->
+<!-- v294.5: compare live SVG preview geometry with final fallback and Worker paths across modern and legacy pen styles. -->
 <meta name="svgstudio-build" content="v294"/>
 <!-- v53: Crash recovery checkpoints, storage-failure handling, and bounded edit-history memory. -->
 <!-- v108: harden IndexedDB connection lifecycle, isolate recovery fallbacks per project, and guard concurrent document saves. -->
@@ -14199,6 +14200,72 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
   const stylusBridge=Object.freeze({contractVersion:STYLUS_BRIDGE_CONTRACT_VERSION,capabilities:[...STYLUS_CAPABILITIES],registerProvider:registerExternalStylusProvider,unregisterProvider:unregisterExternalStylusProvider,publishSample:publishExternalStylusSample,getState:getStylusInputBridgeState,getConfig:()=>JSON.parse(JSON.stringify(penInputConfig)),updateConfig:patch=>{if(!patch||typeof patch!=='object')return false;normalizePenInputConfig({...penInputConfig,...patch,sonarPen:{...penInputConfig.sonarPen,...(patch.sonarPen||{})},tilt:{...penInputConfig.tilt,...(patch.tilt||{})}});persistPenInputConfig();return true;},selfTest:runStylusBridgeSelfTest});
   window.SVGStudioStylusInputBridge=stylusBridge;
   window.SVGStudioDeviceInputAdapters=stylusBridge;
+  async function runPreviewCommitParitySelfTest(){
+    const basePoints=[
+      {x:0,y:0,pressure:.18,speed:0,tiltAngle:.22,tiltAmount:.08,hasTilt:true},
+      {x:8.5,y:3.25,pressure:.46,speed:.24,tiltAngle:.38,tiltAmount:.19,hasTilt:true},
+      {x:17,y:-1.5,pressure:.88,speed:.52,tiltAngle:.61,tiltAmount:.31,hasTilt:true},
+      {x:26.5,y:4.75,pressure:.57,speed:.16,tiltAngle:.31,tiltAmount:.13,hasTilt:true}
+    ];
+    const clonePoints=points=>points.map(point=>({...point}));
+    const baseStyle={
+      ...penStyle,preset:'gpen',width:9,smoothing:.24,stabilization:.2,
+      pressureCurve:1.12,pressureSensitivity:.94,speedSensitivity:.22,
+      speedCurve:.91,taperStart:.28,taperEnd:.37,taperStartLength:.18,
+      taperEndLength:.22,useTilt:true,tiltAffectsAngle:true,
+      tiltAffectsWidth:true,nibAngle:31
+    };
+    const cases=[
+      {name:'modern-gpen-multi',kind:'brush',points:clonePoints(basePoints),style:{...baseStyle}},
+      {name:'modern-calligraphy-tilt',kind:'brush',points:clonePoints(basePoints),style:{...baseStyle,preset:'calligraphy',nibAngle:24,tiltAffectsAngle:true}},
+      {name:'legacy-brush-multi',kind:'legacyBrush',points:clonePoints(basePoints),style:{...baseStyle,preset:'round',pressureCurve:1.8,pressureSensitivity:.3,speedSensitivity:.9,taperStart:1,taperEnd:1}},
+      {name:'legacy-pencil-multi',kind:'legacyPencil',points:clonePoints(basePoints),style:{...baseStyle,smoothing:.36,stabilization:.28}},
+      {name:'modern-brush-single-point',kind:'brush',points:[{...basePoints[0]}],style:{...baseStyle}},
+      {name:'modern-brush-two-points',kind:'brush',points:clonePoints(basePoints.slice(0,2)),style:{...baseStyle}}
+    ];
+    const results=[];
+    let workerUsed=false,workerCaseCount=0,workerParity=true,previewFallbackParity=true;
+    for(const testCase of cases){
+      const draft={kind:testCase.kind,points:testCase.points,style:testCase.style};
+      let previewPath='',fallbackPath='',workerPath=null,previewValid=false,fallbackValid=false;
+      try{
+        previewPath=freehandPathNode(draft,{metadata:false}).getAttribute('d')||'';
+        fallbackPath=buildPenGeometryFallback([testCase.points],draft)[0]||'';
+        previewValid=typeof previewPath==='string'&&previewPath.startsWith('M ')&&!/(NaN|Infinity)/.test(previewPath);
+        fallbackValid=typeof fallbackPath==='string'&&fallbackPath.startsWith('M ')&&!/(NaN|Infinity)/.test(fallbackPath);
+      }catch(error){
+        results.push({name:testCase.name,previewFallbackMatch:false,workerUsed:false,error:String(error?.message||error).slice(0,160)});
+        previewFallbackParity=false;
+        workerParity=false;
+        continue;
+      }
+      const previewFallbackMatch=previewValid&&fallbackValid&&previewPath===fallbackPath;
+      previewFallbackParity=previewFallbackParity&&previewFallbackMatch;
+      try{
+        const workerPaths=await buildPenGeometryInWorker([testCase.points],draft);
+        if(Array.isArray(workerPaths)&&workerPaths.length===1){
+          workerUsed=true;workerCaseCount++;
+          workerPath=workerPaths[0];
+        }
+      }catch(_){}
+      const workerValid=typeof workerPath==='string'&&workerPath.startsWith('M ')&&!/(NaN|Infinity)/.test(workerPath);
+      const workerPreviewMatch=workerPath===null?null:(workerValid&&workerPath===previewPath);
+      if(workerPath!==null&&!workerPreviewMatch)workerParity=false;
+      results.push({
+        name:testCase.name,previewValid,fallbackValid,previewFallbackMatch,
+        workerUsed:workerPath!==null,workerPreviewMatch,
+        pathLength:previewPath.length
+      });
+    }
+    return {
+      ok:previewFallbackParity&&workerParity,
+      previewFallbackParity,workerUsed,workerCaseCount,
+      workerCoverage:workerUsed?'worker-paths-compared':'fallback-only',
+      workerParity:workerUsed?workerParity:null,
+      caseCount:cases.length,results,
+      note:workerUsed?'Worker出力もプレビューSVGと完全一致しました。':'Workerが利用できないため、メインスレッドの確定経路との比較のみ実施しました。'
+    };
+  }
   async function runPenGeometryBenchmark(){
     if(typeof Worker!=='function'||typeof Blob!=='function')return {ok:false,supported:false,results:[],reason:'Worker非対応環境のためスキップ'};
     const worker=ensurePenGeometryWorker();if(!worker)return {ok:false,supported:false,results:[],reason:penGeometryStats.lastError||'Pen Geometry Workerを初期化できません'};
@@ -14215,7 +14282,7 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
     }
     return {ok:results.length===counts.length&&results.every(item=>item.usedWorker&&item.valid),supported:true,results,workerState:window.SVGStudioPenGeometryWorker?.getState?.()||null};
   }
-  window.SVGStudioPenEngine=Object.freeze({auditPenProfileModel,auditPointerSampleSequence:runPointerSampleSequenceSelfTest,auditCoordinateMapper:runPointerCoordinateMapperSelfTest,auditCoordinateHardening:runStylusCoordinateHardeningSelfTest,getInputState:getStylusInputBridgeState,presetCount:()=>BUILTIN_PEN_PRESETS.length,customPresetCount:()=>customBrushPresets.length,applyBuiltinPreset:id=>applyBuiltinPenPreset(id),getStyle:()=>({...penStyle}),getGeometryWorkerState:()=>window.SVGStudioPenGeometryWorker?.getState?.()||null,runGeometryBenchmark:runPenGeometryBenchmark,runGeometryWorkerSelfTest:async()=>{const sample=[{x:0,y:0,pressure:.2,speed:0,tiltAngle:.2,tiltAmount:.05,hasTilt:true},{x:8,y:3,pressure:.6,speed:.3,tiltAngle:.4,tiltAmount:.2,hasTilt:true},{x:16,y:0,pressure:.9,speed:.5,tiltAngle:.6,tiltAmount:.3,hasTilt:true},{x:24,y:4,pressure:.5,speed:.1,tiltAngle:.3,tiltAmount:.12,hasTilt:true}];const job={points:sample,kind:'brush',style:{...penStyle,preset:'gpen',width:8,smoothing:.2,stabilization:.2}};const result=await buildPenGeometryInWorker([sample],job);const fallback=buildPenGeometryFallback([sample],job);const valid=Array.isArray(fallback)&&fallback.length===1&&typeof fallback[0]==='string'&&fallback[0].startsWith('M ')&&!/(NaN|Infinity)/.test(fallback[0]);const parity=!result||(result.length===1&&result[0]===fallback[0]);return {ok:valid&&parity,usedWorker:Array.isArray(result),mainThreadParity:parity,state:window.SVGStudioPenGeometryWorker?.getState?.()||null};}});
+  window.SVGStudioPenEngine=Object.freeze({auditPenProfileModel,auditPointerSampleSequence:runPointerSampleSequenceSelfTest,auditCoordinateMapper:runPointerCoordinateMapperSelfTest,auditCoordinateHardening:runStylusCoordinateHardeningSelfTest,auditPreviewCommitParity:runPreviewCommitParitySelfTest,getInputState:getStylusInputBridgeState,presetCount:()=>BUILTIN_PEN_PRESETS.length,customPresetCount:()=>customBrushPresets.length,applyBuiltinPreset:id=>applyBuiltinPenPreset(id),getStyle:()=>({...penStyle}),getGeometryWorkerState:()=>window.SVGStudioPenGeometryWorker?.getState?.()||null,runGeometryBenchmark:runPenGeometryBenchmark,runGeometryWorkerSelfTest:async()=>{const sample=[{x:0,y:0,pressure:.2,speed:0,tiltAngle:.2,tiltAmount:.05,hasTilt:true},{x:8,y:3,pressure:.6,speed:.3,tiltAngle:.4,tiltAmount:.2,hasTilt:true},{x:16,y:0,pressure:.9,speed:.5,tiltAngle:.6,tiltAmount:.3,hasTilt:true},{x:24,y:4,pressure:.5,speed:.1,tiltAngle:.3,tiltAmount:.12,hasTilt:true}];const job={points:sample,kind:'brush',style:{...penStyle,preset:'gpen',width:8,smoothing:.2,stabilization:.2}};const result=await buildPenGeometryInWorker([sample],job);const fallback=buildPenGeometryFallback([sample],job);const valid=Array.isArray(fallback)&&fallback.length===1&&typeof fallback[0]==='string'&&fallback[0].startsWith('M ')&&!/(NaN|Infinity)/.test(fallback[0]);const parity=!result||(result.length===1&&result[0]===fallback[0]);return {ok:valid&&parity,usedWorker:Array.isArray(result),mainThreadParity:parity,state:window.SVGStudioPenGeometryWorker?.getState?.()||null};}});
 
   function renderFreehandPreview(){
     if(!overlay)return;
