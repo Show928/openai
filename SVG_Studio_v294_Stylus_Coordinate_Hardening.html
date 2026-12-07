@@ -13382,18 +13382,23 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
   function runPointerSampleSequenceSelfTest(){
     const sample=(x,y,time,pressure=.5)=>({clientX:x,clientY:y,timeStamp:time,pointerId:7,pointerType:'pen',pressure,tiltX:12,tiltY:-8,twist:4,tangentialPressure:0,altitudeAngle:.9,azimuthAngle:1.2,buttons:1});
     const a=sample(10,20,1),b=sample(20,30,2),terminal=sample(30,40,3);
-    const withTerminal=collectPointerSamples({...terminal,getCoalescedEvents:()=>[a,b]});
-    const duplicateTerminal=collectPointerSamples({...b,getCoalescedEvents:()=>[a,sample(20,30,2)]});
-    const changedChannel=collectPointerSamples({...sample(10,20,2,.9),getCoalescedEvents:()=>[a]});
+    const dispatchedEvent={...terminal,getCoalescedEvents:()=>[a,b]};
+    const withTerminal=collectPointerSamples(dispatchedEvent);
+    const duplicateCoalescedTerminal=sample(20,30,2);
+    const duplicateTerminalEvent={...b,getCoalescedEvents:()=>[a,duplicateCoalescedTerminal]};
+    const duplicateTerminal=collectPointerSamples(duplicateTerminalEvent);
+    const changedChannelEvent={...sample(10,20,2,.9),getCoalescedEvents:()=>[a]};
+    const changedChannel=collectPointerSamples(changedChannelEvent);
     const throwing=sample(4,5,4);throwing.getCoalescedEvents=()=>{throw new Error('unavailable');};
     const fallback=collectPointerSamples(throwing);
-    const malformed=collectPointerSamples({...terminal,getCoalescedEvents:()=>[{clientX:NaN,clientY:1},b]});
+    const malformedEvent={...terminal,getCoalescedEvents:()=>[{clientX:NaN,clientY:1},b]};
+    const malformed=collectPointerSamples(malformedEvent);
     const checks={
-      dispatchedTerminalAppended:withTerminal.length===3&&withTerminal.at(-1)===terminal,
-      equivalentTerminalDeduplicated:duplicateTerminal.length===2&&duplicateTerminal.at(-1)!==null,
-      samePositionChannelChangeRetained:changedChannel.length===2&&changedChannel.at(-1).pressure===.9,
+      dispatchedTerminalAppended:withTerminal.length===3&&withTerminal.at(-1)===dispatchedEvent,
+      equivalentTerminalDeduplicated:duplicateTerminal.length===2&&duplicateTerminal.at(-1)===duplicateCoalescedTerminal,
+      samePositionChannelChangeRetained:changedChannel.length===2&&changedChannel.at(-1)===changedChannelEvent&&changedChannel.at(-1).pressure===.9,
       coalescedApiFailureFallsBack:fallback.length===1&&fallback[0]===throwing,
-      invalidSamplesRejected:malformed.length===2&&malformed.at(-1)===terminal
+      invalidSamplesRejected:malformed.length===2&&malformed.at(-1)===malformedEvent
     };
     return {ok:Object.values(checks).every(Boolean),checks};
   }
