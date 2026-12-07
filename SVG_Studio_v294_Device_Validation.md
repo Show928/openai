@@ -25,7 +25,7 @@ v294 の座標変換修正について、スタイラス使用時の「描画中
 v294 を開き、開発者コンソールで次を実行する。
 
 ```js
-(() => {
+(async () => {
   const pen = window.SVGStudioPenEngine;
   if (!pen) throw new Error('SVGStudioPenEngine が見つかりません');
 
@@ -33,6 +33,7 @@ v294 を開き、開発者コンソールで次を実行する。
     pointerSamples: pen.auditPointerSampleSequence(),
     coordinateMapper: pen.auditCoordinateMapper(),
     coordinateHardening: pen.auditCoordinateHardening(),
+    previewCommitParity: await pen.auditPreviewCommitParity(),
     inputState: pen.getInputState()
   };
 })()
@@ -51,6 +52,8 @@ v294 を開き、開発者コンソールで次を実行する。
 `pointerSamples` は、coalesced samples の終端イベント追加、同一終端の重複排除、同位置での筆圧差保持、API例外時のフォールバック、不正サンプルの除外を検査する。
 
 `coordinateHardening` は上記に加え、プレビューのアフィン変換、DPR境界値、スタイラス／マウス／タッチの描画経路、実際の描画・入力キュー・診断値が同じ経路選択関数を使用することを検査する。
+
+`previewCommitParity` は6種類の合成ストロークについて、描画中のSVGプレビュー生成結果と確定用フォールバック生成結果を比較する。Pen Geometry Worker が利用できる場合はWorker出力も比較する。`workerCoverage: "fallback-only"` の場合はWorker比較が実行されていないため、その旨を記録する。
 
 これらは合成データによるコード診断であり、実際のブラウザー描画や物理スタイラスの追従を証明するものではない。
 
@@ -103,6 +106,7 @@ OS：
 - pointerSamples:
 - coordinateMapper:
 - coordinateHardening:
+- previewCommitParity:（6ケース、Worker比較の有無も記録）
 - matrixCases（8ケースすべて `ok: true`）：
 
 プレビューずれ：再現 / 解消
