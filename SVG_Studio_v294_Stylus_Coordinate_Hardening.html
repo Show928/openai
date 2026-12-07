@@ -54,6 +54,7 @@ Keep the three filters: all / recent / favorites, with their accessible tab sema
 <!-- v293: keep the dispatched stylus PointerEvent as the terminal sample after coalesced input; unify pen and eraser sampling and add regression checks. -->
 <!-- v294: freeze one root CTM per pointer batch, validate affine transforms, and use SVG-space live preview for physical stylus input. -->
 <!-- v294.1: share and directly test the renderer-route selector used by live preview. -->
+<!-- v294.2: exercise coordinate mapping through zoom, rotation, shear, reflection, and frozen matrix snapshots. -->
 <meta name="svgstudio-build" content="v294"/>
 <!-- v53: Crash recovery checkpoints, storage-failure handling, and bounded edit-history memory. -->
 <!-- v108: harden IndexedDB connection lifecycle, isolate recovery fallbacks per project, and guard concurrent document saves. -->
@@ -10576,14 +10577,67 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
     return createClientToRootMapper(matrix);
   }
   function runPointerCoordinateMapperSelfTest(){
-    const matrix={a:2,b:.5,c:-.25,d:3,e:100,f:-20},mapper=createClientToRootMapper(matrix);
-    const source={x:17.25,y:-9.5},screen=point(matrix,source.x,source.y),mapped=mapper?.(screen.x,screen.y);
-    const roundTrip=Boolean(mapped&&Math.hypot(mapped.x-source.x,mapped.y-source.y)<1e-9);
+    const sourcePoints=[{x:17.25,y:-9.5},{x:0,y:0},{x:-240.125,y:86.75},{x:1024.5,y:-768.25}];
+    const matrixCases=[
+      {name:'identity',matrix:{a:1,b:0,c:0,d:1,e:0,f:0}},
+      {name:'zoomOut',matrix:{a:.5,b:0,c:0,d:.5,e:80,f:24}},
+      {name:'zoomIn',matrix:{a:3.25,b:0,c:0,d:3.25,e:-160,f:72}},
+      {name:'rotation90',matrix:{a:0,b:1,c:-1,d:0,e:540,f:-40}},
+      {name:'rotation270Scaled',matrix:{a:0,b:-1.75,c:1.75,d:0,e:-22,f:310}},
+      {name:'rotation37NonUniformScale',matrix:{a:1.3976121425827624,b:1.0531762905160845,c:-1.444356055564916,d:1.916725224113503,e:-215,f:83}},
+      {name:'skewAndTranslation',matrix:{a:2,b:.5,c:-.25,d:3,e:100,f:-20}},
+      {name:'horizontalReflection',matrix:{a:-1.5,b:0,c:0,d:1.5,e:300,f:90}}
+    ];
+    const matrixResults=matrixCases.map(({name,matrix})=>{
+      const mapper=createClientToRootMapper(matrix);
+      const errors=sourcePoints.map(source=>{
+        const screen=point(matrix,source.x,source.y),mapped=mapper?.(screen.x,screen.y);
+        return mapped?Math.hypot(mapped.x-source.x,mapped.y-source.y):Infinity;
+      });
+      const maxError=Math.max(...errors);
+      const tolerance=1e-8*Math.max(1,...sourcePoints.flatMap(p=>[Math.abs(p.x),Math.abs(p.y)]));
+      return {name,ok:errors.every(Number.isFinite)&&maxError<=tolerance,maxError:Number.isFinite(maxError)?Number(maxError.toExponential(3)):null};
+    });
+    const snapshotMatrix={a:1.8,b:.35,c:-.2,d:2.4,e:125,f:-64};
+    const snapshotMapper=createClientToRootMapper(snapshotMatrix);
+    const snapshotSource={x:31.5,y:-22.25};
+    const snapshotScreen=point(snapshotMatrix,snapshotSource.x,snapshotSource.y);
+    snapshotMatrix.e+=700;snapshotMatrix.f-=450;
+    const snapshotMapped=snapshotMapper?.(snapshotScreen.x,snapshotScreen.y);
+    const matrixSnapshotFrozen=Boolean(snapshotMapped&&Math.hypot(snapshotMapped.x-snapshotSource.x,snapshotMapped.y-snapshotSource.y)<1e-9);
+    const identityCase=matrixResults.find(item=>item.name==='identity');
+    const zoomOutCase=matrixResults.find(item=>item.name==='zoomOut');
+    const zoomInCase=matrixResults.find(item=>item.name==='zoomIn');
+    const rotation90Case=matrixResults.find(item=>item.name==='rotation90');
+    const rotation270Case=matrixResults.find(item=>item.name==='rotation270Scaled');
+    const rotation37Case=matrixResults.find(item=>item.name==='rotation37NonUniformScale');
+    const skewCase=matrixResults.find(item=>item.name==='skewAndTranslation');
+    const reflectionCase=matrixResults.find(item=>item.name==='horizontalReflection');
+    const baselineMapper=createClientToRootMapper({a:2,b:.5,c:-.25,d:3,e:100,f:-20});
     const singularRejected=createClientToRootMapper({a:1,b:2,c:2,d:4,e:0,f:0})===null;
+    const nearSingularRejected=createClientToRootMapper({a:1,b:0,c:0,d:1e-12,e:0,f:0})===null;
     const nonFiniteRejected=createClientToRootMapper({a:1,b:0,c:0,d:1,e:NaN,f:0})===null;
-    const badInputRejected=mapper?.(Infinity,0)===null;
-    const checks={affineRoundTrip:roundTrip,singularMatrixRejected:singularRejected,nonFiniteMatrixRejected:nonFiniteRejected,nonFinitePointerRejected:badInputRejected};
-    return {ok:Object.values(checks).every(Boolean),checks};
+    const missingMatrixRejected=createClientToRootMapper(null)===null;
+    const throwingRootRejected=createRootPointerMapper({getScreenCTM(){throw new Error('synthetic CTM failure');}})===null;
+    const badInputRejected=baselineMapper?.(Infinity,0)===null&&baselineMapper?.(0,NaN)===null;
+    const checks={
+      identityRoundTrip:Boolean(identityCase?.ok),
+      zoomOutRoundTrip:Boolean(zoomOutCase?.ok),
+      zoomInRoundTrip:Boolean(zoomInCase?.ok),
+      ninetyDegreeRotationRoundTrip:Boolean(rotation90Case?.ok),
+      twoHundredSeventyDegreeRotationRoundTrip:Boolean(rotation270Case?.ok),
+      arbitraryRotationAndNonUniformZoomRoundTrip:Boolean(rotation37Case?.ok),
+      skewAndTranslationRoundTrip:Boolean(skewCase?.ok),
+      reflectionRoundTrip:Boolean(reflectionCase?.ok),
+      matrixSnapshotFrozen,
+      singularMatrixRejected:singularRejected,
+      nearSingularMatrixRejected:nearSingularRejected,
+      nonFiniteMatrixRejected:nonFiniteRejected,
+      missingMatrixRejected,
+      throwingRootMatrixRejected:throwingRootRejected,
+      nonFinitePointerRejected:badInputRejected
+    };
+    return {ok:Object.values(checks).every(Boolean),checks,matrixCases:matrixResults,sourcePointCount:sourcePoints.length};
   }
   function normalizePenPreviewAffine(matrix,dprValue){
     if(!matrix||typeof matrix!=='object')return null;
