@@ -55,6 +55,7 @@ Keep the three filters: all / recent / favorites, with their accessible tab sema
 <!-- v294: freeze one root CTM per pointer batch, validate affine transforms, and use SVG-space live preview for physical stylus input. -->
 <!-- v294.1: share and directly test the renderer-route selector used by live preview. -->
 <!-- v294.2: exercise coordinate mapping through zoom, rotation, shear, reflection, and frozen matrix snapshots. -->
+<!-- v294.3: audit that preview rendering, worker input queuing, and preview metrics share one renderer route. -->
 <meta name="svgstudio-build" content="v294"/>
 <!-- v53: Crash recovery checkpoints, storage-failure handling, and bounded edit-history memory. -->
 <!-- v108: harden IndexedDB connection lifecycle, isolate recovery fallbacks per project, and guard concurrent document saves. -->
@@ -10669,6 +10670,9 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
       stylusPreviewRouteCaseInsensitive:selectFreehandPreviewRenderer('PEN')==='svg',
       mouseKeepsWorkerPreview:selectFreehandPreviewRenderer('mouse')==='worker',
       touchKeepsWorkerPreview:selectFreehandPreviewRenderer('touch')==='worker',
+      livePreviewUsesSharedSelector:renderFreehandPreview.toString().includes("selectFreehandPreviewRenderer(freehandDraft.inputPointerType)==='svg'"),
+      strokeMetricsUseSharedSelector:beginFreehand.toString().includes("selectFreehandPreviewRenderer(freehandDraft.inputPointerType)==='svg'"),
+      workerQueueUsesSharedSelector:appendFreehandPoint.toString().includes("selectFreehandPreviewRenderer(freehandDraft.inputPointerType)==='worker'"),
       workerUsesNormalizedAffine:workerSource.includes('normalizePenPreviewAffine(data.matrix,data.dpr)'),
       workerPreservesZeroAffineTerms:workerSource.includes('ctx.setTransform(dpr*m.a,dpr*m.b,dpr*m.c,dpr*m.d,dpr*m.e,dpr*m.f)')&&!workerSource.includes('m.a||1')
     };
@@ -13336,7 +13340,7 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
     if(!mapper||!startPoint){penPreviewMetrics.coordinateMapperFailures++;toast('描画座標を取得できませんでした。キャンバス表示を確認してください');return false;}
     const initialSample=freehandSample(event,startPoint),inputPointerType=String(initialSample.inputPointerType||event?.pointerType||'mouse').toLowerCase();
     cancelFreehandPreview();beginHistory();freehandDraft={kind,points:[initialSample],style:{...penStyle},inputPointerType};
-    if(shouldUseSvgStylusPreview(freehandDraft.inputPointerType))penPreviewMetrics.stylusSvgPreviewStrokes++;
+    if(selectFreehandPreviewRenderer(freehandDraft.inputPointerType)==='svg')penPreviewMetrics.stylusSvgPreviewStrokes++;
     window.SVGStudioFramePriority?.recordInputSamples(1);
     penPreviewDraftRef=null;penPreviewNeedsReset=true;penPreviewPendingOps=[];penPreviewLastTransformKey='';penPreviewDrawDirty=true;penPreviewInputDirty=true;
     window.SVGStudioFramePriority?.beginInteraction('pen-stroke');
@@ -13439,7 +13443,7 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
       }
     }
     if(previewRequiresReset){penPreviewNeedsReset=true;penPreviewPendingOps=[];}
-    else if(!shouldUseSvgStylusPreview(freehandDraft.inputPointerType)&&previewOps.length&&penPreviewWorker&&!penPreviewFailed){
+    else if(selectFreehandPreviewRenderer(freehandDraft.inputPointerType)==='worker'&&previewOps.length&&penPreviewWorker&&!penPreviewFailed){
       if(penPreviewPendingOps.length+previewOps.length>4096){
         // Never discard input samples: rebuild the transient preview from the complete freehandDraft.points.
         // The queued preview delta may be cleared because the next reset snapshot contains the full current draft.
