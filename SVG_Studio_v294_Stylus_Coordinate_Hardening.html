@@ -14258,9 +14258,9 @@ body.dark #editorApp .workspace-pinned-item{background:color-mix(in srgb,var(--s
       });
     }
     return {
-      ok:previewFallbackParity&&workerParity,
+      ok:previewFallbackParity&&workerParity&&(!workerUsed||workerCaseCount===cases.length),
       previewFallbackParity,workerUsed,workerCaseCount,
-      workerCoverage:workerUsed?'worker-paths-compared':'fallback-only',
+      workerCoverage:workerUsed?(workerCaseCount===cases.length?'all-cases':'partial'):'fallback-only',
       workerParity:workerUsed?workerParity:null,
       caseCount:cases.length,results,
       note:workerUsed?'Worker出力もプレビューSVGと完全一致しました。':'Workerが利用できないため、メインスレッドの確定経路との比較のみ実施しました。'
